@@ -5357,6 +5357,7 @@ import { promisify } from "node:util";
 
 // src/wallet/store.js
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { inflateRawSync } from "node:zlib";
 import path from "node:path";
 var StoreError = class extends Error {
   constructor(code, message) {
@@ -5879,6 +5880,18 @@ function createLuegenServer({ clientDir, pauseMs, botTiming, chessAbandonMs, wal
     const casinoDir = path2.join(clientDir, "casino");
     app.get("/casino", (req, res, next) => req.path.endsWith("/") ? next() : res.redirect(301, "/casino/"));
     app.use("/casino", express2.static(casinoDir, { maxAge: "1h" }));
+    // Alternativ: das ganze Casino als eine Datei casino.zip (einfacher bei GitHub hochzuladen)
+    const casinoZip = loadCasinoZip(path2.join(clientDir, "casino.zip"));
+    if (casinoZip) {
+      console.log(`[casino] aus casino.zip geladen (${casinoZip.size} Dateien)`);
+      app.get(/^\/casino\/(.*)$/, (req, res, next) => {
+        const rel = decodeURIComponent(req.params[0] || "index.html");
+        const buf = casinoZip.get(rel) ?? casinoZip.get(rel + "/index.html") ?? (rel.endsWith("/") ? casinoZip.get(rel + "index.html") : null);
+        if (!buf) return rel.startsWith("assets/") ? res.status(404).end() : next();
+        const ext = path2.extname(rel.endsWith("/") || !path2.extname(rel) ? "index.html" : rel).toLowerCase();
+        res.type(MIME[ext] ?? "application/octet-stream").set("Cache-Control", ext === ".html" ? "no-cache" : "public, max-age=3600").send(buf);
+      });
+    } else if (!existsSync2(casinoDir)) console.warn("[casino] Weder Ordner casino/ noch casino.zip gefunden \u2013 das Casino fehlt.");
     app.get("/", (_req, res) => res.sendFile(path2.join(clientDir, "start.html")));
     app.get("/start-spiele.webp", (_req, res) => res.sendFile(path2.join(clientDir, "start-spiele.webp")));
     const PUBLIC = ["manifest.webmanifest", "icon-192.png", "icon-512.png", "favicon.svg", "konto.js"];
@@ -5913,6 +5926,45 @@ function createLuegenServer({ clientDir, pauseMs, botTiming, chessAbandonMs, wal
   return { app, httpServer: httpServer2, io, rooms, wallet };
 }
 
+
+// Casino aus einer ZIP-Datei lesen (ohne Zusatzpakete)
+var MIME = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".webp": "image/webp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".svg": "image/svg+xml", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".woff2": "font/woff2", ".ico": "image/x-icon" };
+function loadCasinoZip(file) {
+  if (!existsSync(file)) return null;
+  try {
+    const z = readFileSync(file);
+    let eocd = -1;
+    for (let i = z.length - 22; i >= Math.max(0, z.length - 65557); i--) if (z.readUInt32LE(i) === 101010256) {
+      eocd = i;
+      break;
+    }
+    if (eocd < 0) throw new Error("keine g\xFCltige ZIP-Datei");
+    const count = z.readUInt16LE(eocd + 10);
+    let p = z.readUInt32LE(eocd + 16);
+    const all = /* @__PURE__ */ new Map();
+    for (let n = 0; n < count; n++) {
+      if (z.readUInt32LE(p) !== 33639248) throw new Error("ZIP-Verzeichnis kaputt");
+      const method = z.readUInt16LE(p + 10), csize = z.readUInt32LE(p + 20), nlen = z.readUInt16LE(p + 28), xlen = z.readUInt16LE(p + 30), clen = z.readUInt16LE(p + 32), off = z.readUInt32LE(p + 42);
+      const name = z.toString("utf8", p + 46, p + 46 + nlen).replace(/\\/g, "/");
+      p += 46 + nlen + xlen + clen;
+      if (name.endsWith("/") || name.includes("..") || name.startsWith("__MACOSX")) continue;
+      const start = off + 30 + z.readUInt16LE(off + 26) + z.readUInt16LE(off + 28);
+      const raw = z.subarray(start, start + csize);
+      if (method === 0) all.set(name, Buffer.from(raw));
+      else if (method === 8) all.set(name, inflateRawSync(raw));
+    }
+    // Ordner-Präfix entfernen, egal ob die ZIP "casino/index.html" oder nur "index.html" enthält
+    const idx = [...all.keys()].filter((k) => k.endsWith("index.html")).sort((a, b) => a.length - b.length)[0];
+    if (idx === void 0) throw new Error("index.html fehlt in casino.zip");
+    const prefix = idx.slice(0, -"index.html".length);
+    const out = /* @__PURE__ */ new Map();
+    for (const [k, v] of all) if (k.startsWith(prefix)) out.set(k.slice(prefix.length), v);
+    return out;
+  } catch (err) {
+    console.error("[casino] casino.zip unlesbar:", err.message);
+    return null;
+  }
+}
 // src/deploy-entry.js
 var dir = path3.dirname(fileURLToPath2(import.meta.url));
 var PORT = Number(process.env.PORT ?? 3001);
