@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Games &amp; Kairos Casino</title>
+<meta name="theme-color" content="#0e1621">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<script>
+/* alte Einladungslinks (/?room=CODE) direkt zu den Spielen weiterleiten */
+if(location.search||(location.hash&&location.hash.length>1))location.replace('/spiele'+location.search+location.hash);
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700;800;900&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{min-height:100dvh;display:flex;flex-direction:column;background:#0e1621;color:#eef2f7;font:15px/1.5 Montserrat,system-ui,sans-serif}
+header{display:flex;align-items:center;justify-content:center;gap:10px;padding:22px 16px 6px}
+header h1{margin:0;font-size:clamp(20px,3vw,28px);font-weight:900;letter-spacing:.02em}
+header p{margin:0}
+.sub{text-align:center;margin:0 0 18px;color:#8b9bb0;font-weight:600}
+main{flex:1;display:grid;grid-template-columns:1fr 1fr;gap:clamp(12px,2vw,24px);width:min(1180px,100%);margin:0 auto;padding:0 clamp(12px,3vw,32px) 24px}
+.card{position:relative;display:flex;flex-direction:column;justify-content:flex-end;min-height:clamp(320px,62vh,620px);border-radius:20px;overflow:hidden;text-decoration:none;color:#fff;background:#17212d;border:1px solid #243244;box-shadow:0 10px 30px rgba(0,0,0,.35);transition:transform .2s,box-shadow .2s,border-color .2s;isolation:isolate}
+.card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;transition:transform .5s}
+.card::before{content:'';position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,rgba(10,14,22,0) 30%,rgba(10,14,22,.78) 62%,rgba(10,14,22,.96) 100%)}
+.card:hover,.card:focus-visible{transform:translateY(-4px);box-shadow:0 18px 40px rgba(0,0,0,.5)}
+.card:hover img{transform:scale(1.04)}
+.card.games:hover{border-color:#4caf6a}.card.casino:hover{border-color:#f5b83d}
+.in{padding:clamp(18px,3vw,32px)}
+.tag{display:inline-block;margin-bottom:10px;padding:3px 10px;border-radius:6px;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.games .tag{background:#2f8f4e}.casino .tag{background:#f5b83d;color:#241500}
+.card h2{margin:0;font-size:clamp(30px,4.6vw,52px);font-weight:900;line-height:1;letter-spacing:-.01em}
+.card p{margin:10px 0 18px;max-width:30em;color:#d3dae4;font-weight:500}
+.list{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 20px;padding:0;list-style:none}
+.list li{padding:5px 11px;border-radius:999px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14);font-size:12.5px;font-weight:600}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:54px;padding:0 28px;border-radius:12px;font-weight:800;font-size:17px;letter-spacing:.02em}
+.games .btn{background:#2f8f4e;color:#fff;box-shadow:0 4px 0 #1c5e31}
+.casino .btn{background:#f5b83d;color:#1d1300;box-shadow:0 4px 0 #9c6a1a}
+.btn svg{width:20px;height:20px}
+.card img.logo{inset:auto;top:18px;left:18px;width:64px;height:64px;object-fit:contain;z-index:1;filter:drop-shadow(0 4px 10px rgba(0,0,0,.6));transform:none!important}
+footer{padding:12px 16px 20px;text-align:center;color:#6f7f95;font-size:12px}
+@media(max-width:760px){main{grid-template-columns:1fr}.card{min-height:440px}.card img.logo{width:44px;height:44px;top:12px;left:12px}}
+@media(max-height:500px) and (orientation:landscape){main{grid-template-columns:1fr 1fr}.card{min-height:260px}.card p{display:none}header{padding:10px}.sub{margin-bottom:8px}}
+</style>
+</head>
+<body>
+<header><h1>Wähle deinen Bereich</h1></header>
+<p class="sub">Spiele mit Freunden oder ab ins Casino – alles mit Spielgeld.</p>
+<main>
+  <a class="card games" href="/spiele">
+    <img src="/start-spiele.webp" alt="">
+    <div class="in">
+      <span class="tag">Mit Freunden</span>
+      <h2>Spiele</h2>
+      <p>Kartenspiele am Stammtisch, Schach und Minispiele – gegen den Computer oder online mit Raumcode.</p>
+      <ul class="list"><li>Lügen</li><li>Schafkopf</li><li>Schach</li><li>Poker</li><li>Blackjack</li><li>Minispiele</li></ul>
+      <span class="btn">Zu den Spielen <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+    </div>
+  </a>
+  <a class="card casino" href="/casino/">
+    <img src="/casino/assets/bn-kairos.webp" alt="">
+    <img class="logo" src="/casino/assets/coin-wing.webp" alt="">
+    <div class="in">
+      <span class="tag">Kairos Casino</span>
+      <h2>Casino</h2>
+      <p>Slots mit Freispielen und Jackpots, Live-Roulette, Der Moment und Tischspiele – mit Drachmen als Spielgeld.</p>
+      <ul class="list"><li>Slots</li><li>Der Moment</li><li>Roulette</li><li>Blackjack</li><li>Video Poker</li><li>Plinko</li></ul>
+      <span class="btn">Zum Casino <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></span>
+    </div>
+  </a>
+</main>
+<footer>18+ · Nur Spielgeld – kein Echtgeld, keine Ein- oder Auszahlung.</footer>
+</body>
+</html>

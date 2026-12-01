@@ -2,6 +2,225 @@
 import path3 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 
+
+// Kairos Casino: Live-Mitspieler (gemeinsame Runden bei Der Moment / Roulette)
+// Nur angemeldete Konten (dasselbe Konto wie bei den Spielen) erscheinen als Mitspieler.
+// Das Casino-Guthaben (Drachmen) wird pro Konto auf dem Server gespeichert.
+function registerKairosLive(io, wallet = null) {
+  const kio = io.of("/kairos");
+  const rooms = /* @__PURE__ */ new Map();
+  const timers = /* @__PURE__ */ new Map();
+  const online = /* @__PURE__ */ new Map();
+  let onlineTimer = null;
+  const send = (r) => {
+    if (timers.has(r)) return;
+    timers.set(r, setTimeout(() => {
+      timers.delete(r);
+      const m = rooms.get(r);
+      kio.to("k:" + r).emit("peers", { room: r, peers: m ? [...m.entries()].map(([id, st]) => ({ id, st })) : [] });
+    }, 150));
+  };
+  const onlineList = () => {
+    const byAcc = /* @__PURE__ */ new Map();
+    for (const o of online.values()) {
+      const prev = byAcc.get(o.a);
+      if (!prev || prev.g === "Lobby" && o.g !== "Lobby") byAcc.set(o.a, o);
+    }
+    return [...byAcc.values()].sort((x, y) => (x.g === "Lobby") - (y.g === "Lobby") || x.n.localeCompare(y.n)).slice(0, 200);
+  };
+  const sendOnline = () => {
+    if (onlineTimer) return;
+    onlineTimer = setTimeout(() => {
+      onlineTimer = null;
+      kio.emit("online", { users: onlineList() });
+    }, 300);
+  };
+  const errOf = (err) => ({ ok: false, code: err?.code ?? "ERROR", error: err?.code ? err.message : "Das hat nicht geklappt – bitte nochmal versuchen." });
+  const cleanGame = (v) => String(v ?? "").replace(/[\u0000-\u001f\u007f<>]/g, "").trim().slice(0, 40) || "Lobby";
+  kio.on("connection", (s) => {
+    const joined = /* @__PURE__ */ new Set();
+    let budget = 30, last = Date.now(), saveBudget = 20, saveLast = Date.now(), authBudget = 8, authLast = Date.now();
+    s.data.acc = null;
+    s.data.ready = Promise.resolve();
+    s.emit("cfg", { accounts: Boolean(wallet) });
+    const okRate = () => {
+      const now = Date.now();
+      budget = Math.min(30, budget + (now - last) / 100);
+      last = now;
+      if (budget < 1) return false;
+      budget -= 1;
+      return true;
+    };
+    const okSave = () => {
+      const now = Date.now();
+      saveBudget = Math.min(20, saveBudget + (now - saveLast) / 1e3);
+      saveLast = now;
+      if (saveBudget < 1) return false;
+      saveBudget -= 1;
+      return true;
+    };
+    const okAuth = () => {
+      const now = Date.now();
+      authBudget = Math.min(8, authBudget + (now - authLast) / 5e3);
+      authLast = now;
+      if (authBudget < 1) return false;
+      authBudget -= 1;
+      return true;
+    };
+    const ack = (fn) => typeof fn === "function" ? fn : () => {
+    };
+    const clean = (r) => String(r ?? "").toLowerCase().replace(/[^a-z0-9._-]/g, "").slice(0, 32);
+    const authed = () => !wallet || Boolean(s.data.acc);
+    const dropRooms = () => {
+      for (const r of joined) {
+        s.leave("k:" + r);
+        const m = rooms.get(r);
+        m?.delete(s.id);
+        if (m && !m.size) rooms.delete(r);
+        send(r);
+      }
+      joined.clear();
+    };
+    const bind = async (account) => {
+      s.data.acc = { id: account.id, name: account.name };
+      online.set(s.id, { a: account.id, n: account.name, g: online.get(s.id)?.g ?? "Lobby" });
+      sendOnline();
+      const saved = await wallet.casinoGet(account.id);
+      return { ok: true, account, casino: saved ?? null, users: onlineList() };
+    };
+    const unbind = () => {
+      s.data.acc = null;
+      online.delete(s.id);
+      dropRooms();
+      sendOnline();
+    };
+    const accountCall = (fn) => (payload, cb) => {
+      const reply = ack(cb);
+      if (!wallet) return reply({ ok: false, code: "NO_WALLET", error: "Konten gibt es auf diesem Server nicht." });
+      if (!okAuth()) return reply({ ok: false, code: "RATE", error: "Zu viele Versuche – kurz warten." });
+      const p = (async () => {
+        try {
+          await wallet.ready;
+        } catch {
+          throw Object.assign(new Error("Die Konten sind gerade nicht erreichbar."), { code: "WALLET_DOWN" });
+        }
+        return fn(payload && typeof payload === "object" ? payload : {});
+      })();
+      s.data.ready = p.catch(() => {
+      });
+      p.then(reply, (err) => {
+        if (!err?.code) console.error("[kairos]", err);
+        reply(errOf(err));
+      });
+    };
+    s.on("acc:auth", accountCall(async ({ token }) => {
+      const account = await wallet.accountByToken(String(token ?? ""));
+      if (!account) {
+        unbind();
+        throw Object.assign(new Error("Bitte neu anmelden."), { code: "SESSION_EXPIRED" });
+      }
+      return bind(account);
+    }));
+    s.on("acc:login", accountCall(async ({ name, pin }) => {
+      const res = await wallet.login(name, pin);
+      return { ...await bind(res.account), token: res.token };
+    }));
+    s.on("acc:register", accountCall(async ({ name, pin }) => {
+      const res = await wallet.register(name, pin);
+      return { ...await bind(res.account), token: res.token };
+    }));
+    s.on("acc:logout", accountCall(async ({ token }) => {
+      await wallet.logout(String(token ?? ""));
+      unbind();
+      return { ok: true };
+    }));
+    s.on("cas:save", async (payload, cb) => {
+      const reply = ack(cb);
+      await s.data.ready;
+      if (!wallet || !s.data.acc) return reply({ ok: false, code: "NOT_LOGGED_IN", error: "Nicht angemeldet." });
+      if (!okSave()) return reply({ ok: false, code: "RATE", error: "Zu schnell." });
+      const data = payload?.data;
+      if (!data || typeof data !== "object" || Array.isArray(data)) return reply({ ok: false, code: "BAD_DATA", error: "Ung\xFCltige Daten." });
+      let json;
+      try {
+        json = JSON.stringify(data);
+      } catch {
+        return reply({ ok: false, code: "BAD_DATA", error: "Ung\xFCltige Daten." });
+      }
+      if (json.length > 64e3) return reply({ ok: false, code: "TOO_BIG", error: "Zu viele Daten." });
+      let bal = NaN;
+      try {
+        bal = Number(typeof data.bal === "string" ? JSON.parse(data.bal) : data.bal ?? 0);
+      } catch {
+      }
+      if (!Number.isFinite(bal) || bal < 0 || bal > 1e12) return reply({ ok: false, code: "BAD_DATA", error: "Ung\xFCltiges Guthaben." });
+      try {
+        const rev = await wallet.casinoPut(s.data.acc.id, json);
+        reply({ ok: true, rev });
+      } catch (err) {
+        console.error("[kairos] speichern", err);
+        reply(errOf(null));
+      }
+    });
+    s.on("where", async (raw) => {
+      await s.data.ready;
+      const o = online.get(s.id);
+      if (!o || !okRate()) return;
+      const g = cleanGame(raw);
+      if (o.g === g) return;
+      o.g = g;
+      sendOnline();
+    });
+    s.on("online", async (_p, cb) => {
+      await s.data.ready;
+      ack(cb)({ users: authed() ? onlineList() : [] });
+    });
+    s.on("join", async (raw) => {
+      await s.data.ready;
+      const r = clean(raw);
+      if (!authed() || !r || joined.has(r) || joined.size >= 8) return;
+      joined.add(r);
+      s.join("k:" + r);
+      if (!rooms.has(r)) rooms.set(r, /* @__PURE__ */ new Map());
+      rooms.get(r).set(s.id, s.data.acc ? { n: s.data.acc.name, a: s.data.acc.id } : {});
+      send(r);
+    });
+    s.on("presence", async (raw, st) => {
+      await s.data.ready;
+      const r = clean(raw);
+      if (!joined.has(r) || !okRate() || !st || typeof st !== "object" || Array.isArray(st)) return;
+      let j;
+      try {
+        j = JSON.stringify(st);
+      } catch {
+        return;
+      }
+      if (j.length > 4096) return;
+      const v = JSON.parse(j);
+      if (s.data.acc) {
+        v.n = s.data.acc.name;
+        v.a = s.data.acc.id;
+      }
+      rooms.get(r)?.set(s.id, v);
+      send(r);
+    });
+    s.on("leave", async (raw) => {
+      await s.data.ready;
+      const r = clean(raw);
+      if (!joined.delete(r)) return;
+      s.leave("k:" + r);
+      const m = rooms.get(r);
+      m?.delete(s.id);
+      if (m && !m.size) rooms.delete(r);
+      send(r);
+    });
+    s.on("disconnect", () => {
+      dropRooms();
+      if (online.delete(s.id)) sendOnline();
+    });
+  });
+}
+
 // src/app.js
 import express2 from "express";
 import { createServer } from "node:http";
@@ -5137,7 +5356,7 @@ import { createHash, randomBytes as randomBytes3, scrypt as scryptCb, timingSafe
 import { promisify } from "node:util";
 
 // src/wallet/store.js
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 var StoreError = class extends Error {
   constructor(code, message) {
@@ -5150,7 +5369,7 @@ var FileStore = class {
   constructor(file = null) {
     this.file = file;
     this.persistent = Boolean(file);
-    this.data = { accounts: {}, tx: {}, sessions: {}, holds: [], seq: 0 };
+    this.data = { accounts: {}, tx: {}, sessions: {}, holds: [], seq: 0, casino: {} };
     this.timer = null;
   }
   async init() {
@@ -5159,7 +5378,7 @@ var FileStore = class {
     if (existsSync(this.file)) {
       try {
         const d = JSON.parse(readFileSync(this.file, "utf8"));
-        this.data = { accounts: d.accounts ?? {}, tx: d.tx ?? {}, sessions: d.sessions ?? {}, holds: d.holds ?? [], seq: d.seq ?? 0 };
+        this.data = { accounts: d.accounts ?? {}, tx: d.tx ?? {}, sessions: d.sessions ?? {}, holds: d.holds ?? [], seq: d.seq ?? 0, casino: d.casino ?? {} };
       } catch (err) {
         console.error("[wallet] Datei unlesbar, starte leer:", err.message);
       }
@@ -5257,6 +5476,17 @@ var FileStore = class {
     this.data.holds = this.data.holds.filter((h) => h.code !== code || accountIds && !accountIds.includes(h.accountId));
     this.#save();
   }
+  async getCasino(id) {
+    const c = this.data.casino[id];
+    return c ? { data: JSON.parse(c.data), rev: c.rev } : null;
+  }
+  async putCasino(id, json) {
+    if (!this.data.accounts[id]) throw new StoreError("NO_ACCOUNT", "Konto nicht gefunden.");
+    const rev = Math.max(Date.now(), (this.data.casino[id]?.rev ?? 0) + 1);
+    this.data.casino[id] = { data: json, rev };
+    this.#save();
+    return rev;
+  }
   async takeAllHolds() {
     const all = this.data.holds;
     this.data.holds = [];
@@ -5300,6 +5530,8 @@ var PgStore = class {
         token_hash text PRIMARY KEY, account_id text NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, created_at bigint NOT NULL);
       CREATE TABLE IF NOT EXISTS wallet_holds (
         id bigserial PRIMARY KEY, code text NOT NULL, account_id text NOT NULL REFERENCES accounts(id) ON DELETE CASCADE, amount bigint NOT NULL);
+      CREATE TABLE IF NOT EXISTS casino_state (
+        account_id text PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE, data text NOT NULL, rev bigint NOT NULL);
     `);
   }
   async findAccountByName(name) {
@@ -5380,6 +5612,17 @@ var PgStore = class {
   async removeHolds(code, accountIds = null) {
     if (accountIds) await this.pool.query("DELETE FROM wallet_holds WHERE code = $1 AND account_id = ANY($2)", [code, accountIds]);
     else await this.pool.query("DELETE FROM wallet_holds WHERE code = $1", [code]);
+  }
+  async getCasino(id) {
+    const { rows } = await this.pool.query("SELECT data, rev FROM casino_state WHERE account_id = $1", [id]);
+    return rows[0] ? { data: JSON.parse(rows[0].data), rev: Number(rows[0].rev) } : null;
+  }
+  async putCasino(id, json) {
+    const { rows } = await this.pool.query(
+      "INSERT INTO casino_state (account_id, data, rev) VALUES ($1,$2,$3) ON CONFLICT (account_id) DO UPDATE SET data = EXCLUDED.data, rev = GREATEST(EXCLUDED.rev, casino_state.rev + 1) RETURNING rev",
+      [id, json, Date.now()]
+    );
+    return Number(rows[0].rev);
   }
   async takeAllHolds() {
     const { rows } = await this.pool.query("DELETE FROM wallet_holds RETURNING code, account_id, amount");
@@ -5510,6 +5753,21 @@ var Wallet = class {
   async logout(token) {
     if (token) await this.store.deleteSession(hashToken(token));
   }
+  /** Konto zu einer gespeicherten Sitzung (ohne Tagesbonus) – fürs Casino. */
+  async accountByToken(token) {
+    if (!token) return null;
+    const id = await this.store.getSession(hashToken(token));
+    if (!id) return null;
+    const acc2 = await this.store.getAccount(id);
+    return acc2 ? publicAccount(acc2) : null;
+  }
+  /** Casino-Spielstand (Drachmen, Level, Verlauf) pro Konto. */
+  async casinoGet(id) {
+    return this.store.getCasino(id);
+  }
+  async casinoPut(id, json) {
+    return this.store.putCasino(id, String(json));
+  }
   /** Einmal am Tag: +Bonus, und wer danach unter der Grenze liegt, wird aufgefüllt. */
   async claimDaily(id) {
     const acc2 = await this.store.getAccount(id);
@@ -5616,10 +5874,35 @@ function createLuegenServer({ clientDir, pauseMs, botTiming, chessAbandonMs, wal
   app.set("trust proxy", true);
   app.use(youtubeRouter());
   app.get("/health", (_req, res) => res.json({ ok: true, rooms: rooms.rooms.size }));
+  registerKairosLive(io, wallet);
   if (clientDir) {
-    const PUBLIC = ["manifest.webmanifest", "icon-192.png", "icon-512.png", "favicon.svg"];
+    const casinoDir = path2.join(clientDir, "casino");
+    app.get("/casino", (req, res, next) => req.path.endsWith("/") ? next() : res.redirect(301, "/casino/"));
+    app.use("/casino", express2.static(casinoDir, { maxAge: "1h" }));
+    app.get("/", (_req, res) => res.sendFile(path2.join(clientDir, "start.html")));
+    app.get("/start-spiele.webp", (_req, res) => res.sendFile(path2.join(clientDir, "start-spiele.webp")));
+    const PUBLIC = ["manifest.webmanifest", "icon-192.png", "icon-512.png", "favicon.svg", "konto.js"];
     for (const f of PUBLIC) app.get(`/${f}`, (_req, res) => res.sendFile(path2.join(clientDir, f)));
-    app.get(/^(?!\/socket\.io).*/, (_req, res) => res.sendFile(path2.join(clientDir, "index.html")));
+    // Spiele-Seite: Zurück-Pfeil und gemeinsames Konto (konto.js) automatisch einbinden
+    let spieleHtml = null, spieleMtime = 0;
+    const spieleIndex = () => {
+      const file = path2.join(clientDir, "index.html");
+      const mt = statSync(file).mtimeMs;
+      if (spieleHtml === null || mt !== spieleMtime) {
+        const raw = readFileSync(file, "utf8");
+        const tag = '<script src="/konto.js"></script>';
+        spieleHtml = raw.includes(tag) ? raw : /<head[^>]*>/i.test(raw) ? raw.replace(/<head[^>]*>/i, (m) => m + tag) : tag + raw;
+        spieleMtime = mt;
+      }
+      return spieleHtml;
+    };
+    app.get(/^(?!\/socket\.io).*/, (_req, res) => {
+      try {
+        res.type("html").set("Cache-Control", "no-cache").send(spieleIndex());
+      } catch {
+        res.sendFile(path2.join(clientDir, "index.html"));
+      }
+    });
     return { app, httpServer: httpServer2, io, rooms, wallet };
   }
   const clientDist = path2.resolve(__dirname, "../../client/dist");

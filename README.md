@@ -65,3 +65,15 @@ Taler sind reines Spielgeld: kein Einzahlen, keine Auszahlung. Start 500 Taler, 
 - **Updates:** Neue Dateien bei GitHub im Repository `luegen` hochladen („Add file“ → „Upload files“, alte werden ersetzt) → Render aktualisiert die App automatisch.
 - **Verbindung weg:** Das Spiel pausiert für alle 10 Sekunden. Wer nicht zurückkommt, fliegt aus der Runde; seine Karten werden zufällig verteilt. Kommt er später zurück, schaut er zu und ist in der nächsten Runde wieder dabei.
 - **Videos-Fenster (YouTube Shorts):** oben auf „Videos“ tippen. Fenster an der Titelleiste verschieben, an den Ecken unten größer/kleiner ziehen (oder − / +), mit ▾ zu einem kleinen Symbol einklappen.
+
+
+## Startseite, Spiele und Casino
+
+- `/` ist die Startseite mit zwei Knöpfen: **Spiele** (`/spiele`) und **Casino** (`/casino/`).
+- Alte Einladungslinks (`/?room=CODE`) leiten automatisch zu `/spiele?room=CODE` weiter.
+- Das Kairos-Casino liegt im Ordner `casino/` (index.html + Ordner `assets/`). Updates am Casino: den Ordner `casino` neu hochladen.
+- **Zurück-Pfeil:** Im Casino oben links (Topbar) und auf der Spiele-Seite oben links geht ein Pfeil zurück zur Startseite. Auf der Spiele-Seite bindet der Server dafür automatisch `konto.js` ein – an der `index.html` der Spiele muss nichts geändert werden.
+- **Ein Konto für beides:** Im Casino meldet man sich mit demselben Konto an wie bei den Spielen (Name + PIN) oder legt dort eins an. Wer bei den Spielen angemeldet ist, ist im selben Browser automatisch auch im Casino angemeldet (und umgekehrt).
+- **Casino-Guthaben am Konto:** Drachmen, Level, Missionen und Verlauf werden pro Konto auf dem Server gespeichert (mit `DATABASE_URL` dauerhaft in der Tabelle `casino_state`) – auf jedem Gerät gleich. Drachmen (Casino) und Taler (Spiele) bleiben getrennte Spielgeld-Kassen.
+- **Nur echte Mitspieler:** Bei **Der Moment** und **Roulette** gibt es keine KI-Götter mehr. Man sieht nur Leute, die gerade mit ihrem Konto im Casino sind und mitspielen (Namen kommen vom Konto). Oben in der Topbar zeigt „● N online“, wer gerade im Casino ist und was er spielt.
+- **Update:** `server.js`, `konto.js`, `start.html` und den Ordner `casino` hochladen.
